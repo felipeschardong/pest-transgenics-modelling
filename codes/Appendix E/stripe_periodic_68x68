@@ -1,0 +1,269 @@
+# Importing libraries and packages
+import os
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+import matplotlib.animation as animation
+from matplotlib.animation import FuncAnimation
+from IPython.display import HTML
+
+
+# Initial parameters
+na = 68
+b = 0.5
+mii = 0.3
+gamma = 400
+
+# Case I: Complete resistance – low fitness costs in refuge
+#wlr1, wlh1, wls1 = 1.0, 0.05, 0.0
+#wlr2, wlh2, wls2 = 0.9, 0.9, 1.0
+
+# Case II: Complete resistance – high fitness costs in refuge
+#wlr1, wlh1, wls1 = 1.0, 0.05, 0.0
+#wlr2, wlh2, wls2 = 0.3, 0.9, 1.0
+
+# Case III: Incomplete resistance
+wlr1, wlh1, wls1 = 0.5, 0.05, 0.0
+wlr2, wlh2, wls2 = 0.9, 0.9, 1.0
+
+# Minimum number of cells to be occupied
+min_cells = 15
+np.random.seed(41)
+
+Xz = np.zeros((na, na))
+Yz = np.zeros((na, na))
+Hz = np.zeros((na, na))
+
+cells_placed = 0
+while cells_placed < min_cells:
+    i, j = np.random.randint(0, na, 2)
+    if Yz[i, j] == 0:  
+        Yz[i, j] = 49
+        Hz[i, j] = 1
+        cells_placed += 1
+
+# Function to create Wx, Wy, and Wz with stripes
+def create_W_matrices(
+    na,
+    condition_limit=None,
+    pattern=None,
+    wlr1=wlr1, wlr2=wlr2,
+    wls1=wls1, wls2=wls2,
+    wlh1=wlh1, wlh2=wlh2
+):
+    Wx = np.zeros((na, na))
+    Wy = np.zeros((na, na))
+    Wz = np.zeros((na, na))
+
+    # Define rows for stripe patterns
+    rows = []
+    if pattern:
+        if pattern == "8_fileiras":
+            rows = [64, 56, 48, 40, 32, 24, 16, 8]
+        elif pattern == "15_fileiras":
+            rows = [67, 65, 60, 55, 50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 3]
+        elif pattern == "22_fileiras":
+            rows = [63, 60, 57, 54, 51, 48, 45, 42, 39, 36, 33, 30, 27, 24, 21, 18, 15, 12, 9, 6, 3]
+        elif pattern == "28_fileiras":
+            rows = [67, 65, 63, 61, 58, 56, 53, 51, 48, 46, 43, 41, 38, 36, 33, 31, 28, 26, 23, 21, 18, 16, 13, 11, 8, 6, 3, 1]
+        elif pattern == "34_fileiras":
+            rows = [67, 65, 63, 61, 59, 57, 55, 53, 51, 49, 47, 45, 43, 41, 39, 37, 35, 33, 31, 29, 27, 25, 23, 21, 19, 17, 15, 13, 11, 9, 7, 5, 3, 1]
+
+    for i in range(na):
+        for j in range(na):
+
+            # Stripe (row-based refuge)
+            if pattern and i in rows:
+                Wx[i, j], Wy[i, j], Wz[i, j] = wlr2, wls2, wlh2
+
+            # Block refuge (bottom block)
+            elif condition_limit is not None and i >= na - condition_limit:
+                Wx[i, j], Wy[i, j], Wz[i, j] = wlr2, wls2, wlh2
+
+            # Background (Bt or non-refuge)
+            else:
+                Wx[i, j], Wy[i, j], Wz[i, j] = wlr1, wls1, wlh1
+
+    return Wx, Wy, Wz
+
+
+# Conditions to be tested
+patterns = ["8_fileiras", "15_fileiras", "22_fileiras", "28_fileiras", "34_fileiras"]
+
+
+# Diffusion
+def diff_matrix_periodic(matrix, mii):
+    n = matrix.shape[0]
+    diffused_matrix = np.zeros_like(matrix)
+
+    for i in range(n):
+        for j in range(n):
+            diffused_matrix[i, j] = (
+                (1 - mii) * matrix[i, j]
+                + mii / 4 * (
+                    matrix[(i-1) % n, j] +
+                    matrix[(i+1) % n, j] +
+                    matrix[i, (j-1) % n] +
+                    matrix[i, (j+1) % n]
+                )
+            )
+
+    return diffused_matrix
+
+# Initializes dictionaries to store different types of simulation data
+results = {}
+generations_to_half = {}
+evolution_data = {} 
+
+# Mapping of conditions to θ values (refuge area)
+pattern_to_value = {
+    "8_fileiras": 8,
+    "15_fileiras": 15,
+    "22_fileiras": 22,
+    "28_fileiras": 28,
+    "34_fileiras": 34
+}
+
+# Iteration over each condition
+for pattern in patterns:
+    Wx, Wy, Wz = create_W_matrices(na, pattern=pattern)
+    
+    # Stores the temporal evolution of each genotype
+    evolution_data[pattern] = {
+        'RG': [],
+        'SG': [],
+        'HG': []
+    }
+
+    iterations = 51
+
+    # Stores the frequencies of each genotype
+    vfplr, vfpls, vfplh = [], [], []
+
+    # Temporary genotype distribution (initial state)
+    Xz_temp, Yz_temp, Hz_temp = np.copy(Xz), np.copy(Yz), np.copy(Hz)
+
+    # Stores the initial condition (generation 0)
+    evolution_data[pattern]['RG'].append(Xz_temp.copy())
+    evolution_data[pattern]['SG'].append(Yz_temp.copy())
+    evolution_data[pattern]['HG'].append(Hz_temp.copy())
+
+    # Space-time update loop
+    for gen in range(iterations):
+        for _ in range(1): # diffusion steps (k=1, k=5, k=10)
+            hax = diff_matrix_periodic(Xz_temp, mii)
+            hay = diff_matrix_periodic(Yz_temp, mii)
+            hah = diff_matrix_periodic(Hz_temp, mii)
+
+            Xz_temp, Yz_temp, Hz_temp = hax, hay, hah
+         
+        A = 0.5 * (hax + hay + hah)
+
+        P = np.zeros((na, na))
+        Q = np.zeros((na, na))
+        for i in range(na):
+            for j in range(na):
+                if hax[i, j] + hay[i, j] + hah[i, j] > 0:
+                    P[i, j] = (hax[i, j] + 0.5 * hah[i, j]) / (hax[i, j] + hay[i, j] + hah[i, j])
+                    Q[i, j] = (hay[i, j] + 0.5 * hah[i, j]) / (hax[i, j] + hay[i, j] + hah[i, j])
+
+        X = (P**2 * gamma * A / (1 + b * A)) * Wx
+        Y = (Q**2 * gamma * A / (1 + b * A)) * Wy
+        Z = (2 * P * Q * gamma * A / (1 + b * A)) * Wz
+        
+        # Stores the current state for animation
+        evolution_data[pattern]['RG'].append(Xz_temp.copy())
+        evolution_data[pattern]['SG'].append(Yz_temp.copy())
+        evolution_data[pattern]['HG'].append(Hz_temp.copy())
+
+        Xz_temp, Yz_temp, Hz_temp = X, Y, Z
+
+        # Aggregate total genotype frequencies
+        ptlr = np.sum(X)
+        ptls = np.sum(Y)
+        ptlh = np.sum(Z)
+
+        # Frequency of each genotype
+        fplr = ptlr / (ptlr + ptls + ptlh)
+        fpls = ptls / (ptlr + ptls + ptlh)
+        fplh = ptlh / (ptlr + ptls + ptlh)
+
+        # Frequency of the resistant allele
+        fpr = (ptlr + 0.5*ptlh) / (ptlr + ptls + ptlh)
+
+        # Stores genotype frequencies over time
+        vfplr.append(fplr)
+        vfpls.append(fpls)
+        vfplh.append(fplh)
+
+        # Checks whether the resistant allele reaches or exceeds 1/2
+        if fpr >= 0.5 and pattern not in generations_to_half:
+            generations_to_half[pattern] = gen + 1 
+
+    # Saving the results for the current condition
+    results[pattern] = (vfplr, vfpls, vfplh)
+
+# If it didn't reach 1/2 after all iterations, add 0
+for pattern in patterns:
+    if pattern not in generations_to_half:
+        generations_to_half[pattern] = 0
+
+# Plotting the results
+plt.figure(figsize=(10, 6))
+lines = []
+labels = []
+
+# Resistant genotype curves
+for pattern in patterns:
+    vfplr, vfpls, vfplh = results[pattern]
+    theta_value = (pattern_to_value[pattern] / 68) * 100 
+    theta_str = str(int(theta_value))[:2]  
+    line_res, = plt.plot(vfplr, label=fr'RG ($N_2 = {theta_str}$%)', linestyle='solid')
+    lines.append(line_res)
+    labels.append(fr'RG ($N_2 = {theta_str}$%)')
+
+# Susceptible genotype curves
+for pattern in patterns:
+    vfplr, vfpls, vfplh = results[pattern]
+    theta_value = (pattern_to_value[pattern] / 68) * 100  
+    theta_str = str(int(theta_value))[:2]  
+    line_sus, = plt.plot(vfpls, label=fr'SG ($N_2 = {theta_str}$%)', linestyle='dotted')
+    lines.append(line_sus)
+    labels.append(fr'SG ($N_2 = {theta_str}$%)')
+
+# Heterozygous genotype curves
+for pattern in patterns:
+    vfplr, vfpls, vfplh = results[pattern]
+    theta_value = (pattern_to_value[pattern] / 68) * 100  
+    theta_str = str(int(theta_value))[:2]  
+    line_het, = plt.plot(vfplh, label=fr'HG ($N_2 = {theta_str}$%)', linestyle='dashed')
+    lines.append(line_het)
+    labels.append(fr'HG ($N_2 = {theta_str}$%)')
+
+# Setting the axes and title
+plt.xlabel("Generations", fontsize=27, fontweight='bold')
+plt.ylabel("Genotype Frequency", fontsize=27, fontweight='bold')
+plt.xlim(-0.5, 50)
+
+ax = plt.gca()  
+ax.tick_params(axis='both', labelsize=17)  
+for label in ax.get_xticklabels() + ax.get_yticklabels():
+    label.set_fontweight('bold')  
+
+# Legend
+plt.legend(lines, labels, loc='center left', bbox_to_anchor=(1.02, 0.5),  prop={'weight': 'bold', 'size': 18})
+plt.tight_layout()  
+plt.grid(False)
+
+# Saving the figure in the Downloads folder
+download_path = os.path.join(os.path.expanduser('~'), 'Downloads', 'stripe_configuration_parameter_set1_reaction_difusion.png')
+plt.savefig(download_path, dpi=300, bbox_inches='tight')
+
+plt.show()
+
+# Displaying the number of generations until the resistant allele reaches 1/2
+generation_values = []
+for pattern, gen_count in generations_to_half.items():
+    generation_values.append(gen_count) 
+
+print("stripe =", generation_values)

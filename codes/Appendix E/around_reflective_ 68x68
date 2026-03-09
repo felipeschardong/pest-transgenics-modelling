@@ -33,12 +33,11 @@ Xz = np.zeros((na, na))
 Yz = np.zeros((na, na))
 Hz = np.zeros((na, na))
 
-# Tenta colocar em sítios aleatórios até atingir min_cells
+# Initial distribuition
 cells_placed = 0
 while cells_placed < min_cells:
     i, j = np.random.randint(0, na, 2)
-    if Yz[i, j] == 0:  # Sítio vazio
-        Yz[i, j] = 49
+    if Yz[i, j] == 0:  
         Hz[i, j] = 1
         cells_placed += 1
         
@@ -62,13 +61,13 @@ def create_W_matrices_condition_based(na, condition):
     for i in range(na):
         for j in range(na):
 
-            # Outside valid domain
+            
             if i < 1 or i > na-2 or j < 1 or j > na-2:
                 Wx[i, j] = 0
                 Wy[i, j] = 0
                 Wz[i, j] = 0
 
-            # Refuge layers
+            
             elif (
                 i < 1 + k or i > na - 2 - k or
                 j < 1 + k or j > na - 2 - k
@@ -85,14 +84,9 @@ def create_W_matrices_condition_based(na, condition):
 
     return Wx, Wy, Wz
 
-# =========================================================
-# Conditions
-# =========================================================
+
 conditions = [1, 2, 3, 4, 5]
 
-# =========================================================
-# Refuge area (θ) for na = 70 (68x68 domain)
-# =========================================================
 condition_to_value = {
     "1": 528,
     "2": 1024,
@@ -140,7 +134,6 @@ def diff_matrix(matrix, mii):
 
 
 
-# Initializes dictionaries to store different types of simulation data
 results = {}
 generations_to_half = {}
 evolution_data = {} 
@@ -273,7 +266,6 @@ ax = plt.gca()
 ax.tick_params(axis='both', labelsize=17)  
 for label in ax.get_xticklabels() + ax.get_yticklabels():
     label.set_fontweight('bold')  
-# Legend
 plt.legend(lines, labels, loc='center left', bbox_to_anchor=(1.02, 0.5),  prop={'weight': 'bold', 'size': 18})
 plt.tight_layout()  
 plt.grid(False)
