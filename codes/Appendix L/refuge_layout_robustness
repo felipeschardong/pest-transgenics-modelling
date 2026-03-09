@@ -1,0 +1,350 @@
+import numpy as np
+import matplotlib.pyplot as plt
+import multiprocessing as mp
+from matplotlib.colors import ListedColormap
+
+# Model functions
+def diff_matrix(matrix, mii):
+    n = matrix.shape[0]
+    diffused = np.zeros_like(matrix)
+
+    for i in range(1, n-1):
+        for j in range(1, n-1):
+            diffused[i,j] = (1 - mii) * matrix[i,j] + mii/4 * (
+                matrix[i-1,j] + matrix[i+1,j] + matrix[i,j-1] + matrix[i,j+1])
+
+    for j in range(1, n-1):
+        diffused[0,j] = (1 - mii) * matrix[0,j] + mii/4 * (
+            matrix[1,j] + matrix[1,j] + matrix[0,j-1] + matrix[0,j+1])
+        diffused[n-1,j] = (1 - mii) * matrix[n-1,j] + mii/4 * (
+            matrix[n-2,j] + matrix[n-2,j] + matrix[n-1,j-1] + matrix[n-1,j+1])
+
+    for i in range(1, n-1):
+        diffused[i,0] = (1 - mii) * matrix[i,0] + mii/4 * (
+            matrix[i-1,0] + matrix[i+1,0] + matrix[i,1] + matrix[i,1])
+        diffused[i,n-1] = (1 - mii) * matrix[i,n-1] + mii/4 * (
+            matrix[i-1,n-1] + matrix[i+1,n-1] + matrix[i,n-2] + matrix[i,n-2])
+
+    return diffused
+
+
+def initialize_population(na, seed=41):
+    np.random.seed(seed)
+    Xz = np.zeros((na, na))
+    Yz = np.zeros((na, na))
+    Hz = np.zeros((na, na))
+
+    min_cells = 15
+    occupied_y = 0
+    occupied_h = 0
+
+    np.random.seed(seed)
+    for i in range(1, na-1):
+        for j in range(1, na-1):
+            if occupied_y < min_cells and np.random.rand() < 0.01 and Yz[i, j] == 0:
+                Yz[i, j] = 49
+                occupied_y += 1
+        if occupied_y >= min_cells: break
+
+    np.random.seed(seed)
+    for i in range(1, na-1):
+        for j in range(1, na-1):
+            if occupied_h < min_cells and np.random.rand() < 0.01 and Hz[i, j] == 0:
+                Hz[i, j] = 1
+                occupied_h += 1
+        if occupied_h >= min_cells: break
+
+    return Xz, Yz, Hz
+
+
+# Refuge configurations
+def create_around_matrices(na, layers, params):
+    wlr1, wlr2, wlh1, wlh2, wls1, wls2 = params
+    Wx, Wy, Wz = np.zeros((na, na)), np.zeros((na, na)), np.zeros((na, na))
+    for i in range(na):
+        for j in range(na):
+            if i < 1 or i > na-2 or j < 1 or j > na-2:
+                continue
+            elif (i <= layers or i >= na-1-layers or
+                  j <= layers or j >= na-1-layers):
+                Wx[i,j] = wlr2; Wy[i,j] = wls2; Wz[i,j] = wlh2
+            else:
+                Wx[i,j] = wlr1; Wy[i,j] = wls1; Wz[i,j] = wlh1
+    return Wx, Wy, Wz
+
+
+def create_block_matrices(na, block_rows, params):
+    wlr1, wlr2, wlh1, wlh2, wls1, wls2 = params
+    Wx, Wy, Wz = np.zeros((na, na)), np.zeros((na, na)), np.zeros((na, na))
+    for i in range(na):
+        for j in range(na):
+            if i < 1 or i > na-2 or j < 1 or j > na-2:
+                continue
+            elif i >= na - (1 + block_rows):
+                Wx[i,j] = wlr2; Wy[i,j] = wls2; Wz[i,j] = wlh2
+            else:
+                Wx[i,j] = wlr1; Wy[i,j] = wls1; Wz[i,j] = wlh1
+    return Wx, Wy, Wz
+
+
+def create_stripes_matrices(na, pattern, params):
+    wlr1, wlr2, wlh1, wlh2, wls1, wls2 = params
+
+    if pattern == "4_fileiras":
+        refuge_rows = [28, 21, 14, 7]
+
+    elif pattern == "8_fileiras":
+        refuge_rows = [32, 28, 24, 20, 16, 12, 8, 4]
+
+    elif pattern == "11_fileiras":
+        refuge_rows = [33, 30, 27, 24, 21, 18, 15, 12, 9, 6, 3]
+
+    elif pattern == "14_fileiras":
+        refuge_rows = [34, 32, 29, 27, 24, 22, 19, 17, 14, 12, 9, 7, 4, 2]
+
+    elif pattern == "17_fileiras":
+        refuge_rows = [34, 32, 30, 28, 26, 24, 22, 20, 18, 16,
+                       14, 12, 10, 8, 6, 4, 2]
+
+    else:
+        refuge_rows = []
+
+    Wx = np.zeros((na, na))
+    Wy = np.zeros((na, na))
+    Wz = np.zeros((na, na))
+
+    for i in range(na):
+        for j in range(na):
+            if i < 1 or i > na-2 or j < 1 or j > na-2:
+                continue
+            elif i in refuge_rows:
+                Wx[i,j] = wlr2
+                Wy[i,j] = wls2
+                Wz[i,j] = wlh2
+            else:
+                Wx[i,j] = wlr1
+                Wy[i,j] = wls1
+                Wz[i,j] = wlh1
+
+    return Wx, Wy, Wz
+
+
+def create_random_matrices(na, threshold, params, seed=6):
+    wlr1, wlr2, wlh1, wlh2, wls1, wls2 = params
+    np.random.seed(seed)
+    rand = np.random.rand(na, na)
+    Wx, Wy, Wz = np.zeros((na, na)), np.zeros((na, na)), np.zeros((na, na))
+    for i in range(na):
+        for j in range(na):
+            if i < 1 or i > na-2 or j < 1 or j > na-2:
+                continue
+            elif rand[i,j] < threshold:
+                Wx[i,j] = wlr2; Wy[i,j] = wls2; Wz[i,j] = wlh2
+            else:
+                Wx[i,j] = wlr1; Wy[i,j] = wls1; Wz[i,j] = wlh1
+    return Wx, Wy, Wz
+
+#Simulations function
+def run_single_simulation(args):
+    h1_value, r2_value, config_type, K_steps = args
+
+    na = 36
+    b = 0.5
+    mii = 0.3
+    gamma = 400
+    iterations = 51
+
+    # Fitness fixed
+    wls1, wls2, wlh2, wlr1 = 0.0, 1.0, 0.9, 1.0
+    wlh1 = h1_value
+    wlr2 = r2_value
+
+    # Refuge size
+    if config_type == 'around':
+        condition = 5
+    elif config_type == 'block':
+        condition = 17
+    elif config_type == 'stripes':
+        condition = "17_fileiras"
+    elif config_type == 'random':
+        condition = 0.50
+
+    params = (wlr1, wlr2, wlh1, wlh2, wls1, wls2)
+
+    if config_type == 'around':
+        Wx, Wy, Wz = create_around_matrices(na, condition, params)
+    elif config_type == 'block':
+        Wx, Wy, Wz = create_block_matrices(na, condition, params)
+    elif config_type == 'stripes':
+        Wx, Wy, Wz = create_stripes_matrices(na, condition, params)
+    else:
+        Wx, Wy, Wz = create_random_matrices(na, condition, params)
+
+    Xz, Yz, Hz = initialize_population(na)
+
+    for gen in range(iterations):
+        Xt, Yt, Zt = Xz.copy(), Yz.copy(), Hz.copy()
+        for _ in range(K_steps):
+            Xt = diff_matrix(Xt, mii)
+            Yt = diff_matrix(Yt, mii)
+            Zt = diff_matrix(Zt, mii)
+
+        A = 0.5 * (Xt + Yt + Zt)
+
+        P = np.zeros((na, na))
+        Q = np.zeros((na, na))
+        for i in range(na):
+            for j in range(na):
+                total = Xt[i,j] + Yt[i,j] + Zt[i,j]
+                if total > 0:
+                    P[i,j] = (Xt[i,j] + 0.5 * Zt[i,j]) / total
+                    Q[i,j] = (Yt[i,j] + 0.5 * Zt[i,j]) / total
+
+        X = (P**2 * gamma * A / (1 + b * A)) * Wx
+        Y = (Q**2 * gamma * A / (1 + b * A)) * Wy
+        Z = (2 * P * Q * gamma * A / (1 + b * A)) * Wz
+
+        Xz, Yz, Hz = X, Y, Z
+
+        ptlr, ptls, ptlh = np.sum(X), np.sum(Y), np.sum(Z)
+        total = ptlr + ptls + ptlh
+        if total > 0:
+            fpr = (ptlr + 0.5 * ptlh) / total
+            if fpr >= 0.5:
+                return (config_type, h1_value, r2_value, K_steps, gen + 1)
+
+    return (config_type, h1_value, r2_value, K_steps, iterations)
+
+
+# Simulation
+def run_sensitivity():
+    h1_vals = np.linspace(0, 1, 100)
+    r2_vals = np.linspace(0, 1, 100)
+    configs = ['around', 'block', 'stripes', 'random']
+    K_vals = [1, 5, 10]
+
+    all_tasks = [(h, r, c, K) for K in K_vals for h in h1_vals for r in r2_vals for c in configs]
+    print(f"Total de simulações: {len(all_tasks)}")
+
+    with mp.Pool(mp.cpu_count()) as pool:
+        resultados = pool.map(run_single_simulation, all_tasks)
+
+    best_layouts = {K: np.zeros((len(h1_vals), len(r2_vals)), dtype=int) for K in K_vals}
+
+    times = {K: {c: np.zeros((len(h1_vals), len(r2_vals))) for c in configs} for K in K_vals}
+
+    for res in resultados:
+        c, h, r, K, t = res
+        i = np.where(np.isclose(h1_vals, h))[0][0]
+        j = np.where(np.isclose(r2_vals, r))[0][0]
+        times[K][c][i, j] = t
+
+    for K in K_vals:
+        for i in range(len(h1_vals)):
+            for j in range(len(r2_vals)):
+                ts = [times[K][c][i, j] for c in configs]
+                best_layouts[K][i, j] = np.argmax(ts)   
+
+    return best_layouts, h1_vals, r2_vals, configs, K_vals
+
+
+#Plotting the diagrams
+def plot_regime_diagrams(best_layouts, h1_vals, r2_vals, configs, K_vals,
+                         label_size=18, tick_size=12):
+
+    import os
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import ListedColormap
+
+
+    downloads_path = os.path.join(os.path.expanduser("~"), "Downloads")
+    save_path = os.path.join(downloads_path, "regime_diagrams_h1_r2.png")
+
+    colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728']
+    cmap = ListedColormap(colors)
+
+    fig, axes = plt.subplots(1, len(K_vals), figsize=(5*len(K_vals), 5))
+
+    if len(K_vals) == 1:
+        axes = [axes]
+
+    for idx, K in enumerate(K_vals):
+        ax = axes[idx]
+
+        im = ax.imshow(best_layouts[K],
+                       origin='lower',
+                       extent=[r2_vals[0], r2_vals[-1],
+                               h1_vals[0], h1_vals[-1]],
+                       aspect='auto',
+                       cmap=cmap,
+                       vmin=0, vmax=len(configs)-1)
+
+        # Y label only on first panel
+        if idx == 0:
+            ax.set_ylabel('h₁ (heterozygote fitness in Bt)',
+                          fontsize=label_size,
+                          fontweight='bold')
+        else:
+            ax.set_ylabel('')
+
+        # Remove individual x-labels
+        ax.set_xlabel('')
+
+        # Panel title
+        ax.set_title(f'Best layout for K = {K}',
+                     fontsize=label_size,
+                     fontweight='bold')
+
+        # Tick size
+        ax.tick_params(axis='both', labelsize=tick_size)
+
+        # Bold tick numbers
+        for label in ax.get_xticklabels():
+            label.set_fontweight('bold')
+        for label in ax.get_yticklabels():
+            label.set_fontweight('bold')
+
+        ax.grid(False)
+
+        # Colorbar only in last panel
+        if idx == len(K_vals)-1:
+            cbar = plt.colorbar(im, ax=ax,
+                                ticks=range(len(configs)))
+            cbar.set_ticklabels([c.capitalize() for c in configs])
+            cbar.set_label('Optimal configuration',
+                           fontsize=label_size,
+                           fontweight='bold')
+
+            cbar.ax.tick_params(labelsize=tick_size)
+            for label in cbar.ax.get_yticklabels():
+                label.set_fontweight('bold')
+
+    # Global title
+    #plt.suptitle('Regime Diagrams: Optimal Refuge Layout as a Function of h₁ and r₂',
+     #            fontsize=label_size+2,
+      #           fontweight='bold',
+       #          y=1.05)
+
+    # Global X label centered
+    fig.supxlabel('r₂ (resistant fitness in refuge)',
+                  fontsize=label_size,
+                  fontweight='bold')
+
+    plt.tight_layout()
+
+    plt.savefig(save_path,
+                dpi=300,
+                bbox_inches='tight')
+
+    plt.show()
+
+    print(f'Figure saved at: {save_path}')
+
+
+# Main executation
+if __name__ == '__main__':
+    mp.freeze_support()
+    print("Iniciando simulações para diagramas de regime...")
+    best, h1, r2, configs, Ks = run_sensitivity()
+    plot_regime_diagrams(best, h1, r2, configs, Ks)
+    print("Diagramas salvos como 'regime_diagrams_h1_r2_50.png'.")
